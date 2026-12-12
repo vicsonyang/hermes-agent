@@ -1548,22 +1548,45 @@ describe('collectUnspokenTurnSpeech', () => {
     expect(speech?.pending).toBe(false)
   })
 
-  it('a voice aside the finishing turn ran as its own follow-up turn does not hide the answer before it', () => {
+  it('a correction that reached the finished turn as its own follow-up is answered once, without the abandoned answer', () => {
+    // Rig chained steer takes: "Actually, swap Paris for Rome." reached the turn 0.1 s after it wrote
+    // the Paris answer; the gateway ran the note as a follow-up turn and the voice read Paris, then Rome.
+    const aside = (message: ChatMessage) => isVoiceAsideNote(chatMessageText(message))
+    const turn = [
+      user('u1', 'Check the weekend weather for Lisbon, Madrid and Paris: which is warmest?'),
+      assistant('a1', 'Lisbon is warmest at 15 degrees. Madrid reaches 12 and Paris 11.'),
+      user('u2', voiceAsideNote('Actually, swap Paris for Rome.'))
+    ]
+    const rome = 'Rome replaces Paris. Lisbon is still warmest at 15 degrees; Rome reaches 14, Madrid 12.'
+
+    // The follow-up is running and has said nothing yet: the abandoned answer is not read meanwhile.
+    expect(collectUnspokenTurnSpeech(turn, null, aside, { turnRunning: true })).toBeNull()
+    expect(collectUnspokenTurnSpeech([...turn, assistant('a2', rome)], null, aside)).toEqual({
+      id: 'a2',
+      pending: false,
+      text: rome
+    })
+    // A follow-up that ends with nothing to say leaves the earlier answer to be heard.
+    expect(collectUnspokenTurnSpeech(turn, null, aside)?.text).toBe(
+      'Lisbon is warmest at 15 degrees. Madrid reaches 12 and Paris 11.'
+    )
+  })
+
+  it('a status question that reached the finished turn as its own follow-up hears the finished answer once', () => {
     // Rig e-bike run (state.db 825-827): "How far along are you?" reached the turn as it was
-    // finishing; the gateway ran the note as a follow-up turn with its own user row.
+    // finishing; the gateway ran the note as a follow-up turn with its own user row. That turn is
+    // told the answer was never heard and gives it again, so it is spoken once, not twice.
+    const pick = 'I’d pick the Aventon Level 4 REC: up to 75 miles of range and a throttle.'
     const messages = [
       user('u1', 'Research the five best reviewed commuter e-bikes under two thousand dollars and pick one.'),
-      assistant('a1', 'I’d pick the Aventon Level 4 REC: up to 75 miles of range and a throttle.'),
+      assistant('a1', pick),
       user('u2', voiceAsideNote('How far along are you?')),
-      assistant('a2', 'The research is complete: I picked the Aventon Level 4 REC.')
+      assistant('a2', `It’s done. ${pick}`)
     ]
 
     const speech = collectUnspokenTurnSpeech(messages, null, message => isVoiceAsideNote(chatMessageText(message)))
 
-    expect(speech?.text).toBe(
-      'I’d pick the Aventon Level 4 REC: up to 75 miles of range and a throttle.\n\n' +
-        'The research is complete: I picked the Aventon Level 4 REC.'
-    )
+    expect(speech?.text).toBe(`It’s done. ${pick}`)
     // A real new prompt still bounds the turn.
     expect(collectUnspokenTurnSpeech(messages.slice(0, 2).concat(user('u3', 'And one under $1,000?')), null)).toBeNull()
   })

@@ -391,6 +391,8 @@ export function chatMessageText(message: ChatMessage): string {
   return partsText(message.parts)
 }
 
+const emptySpeech = () => ({ id: null as null | string, parts: [] as string[], pending: false })
+
 export interface UnspokenTurnSpeech {
   /** First unspoken assistant bubble — stable for the turn, the live speech session binds to it. */
   id: string
@@ -418,13 +420,17 @@ export interface UnspokenTurnSpeech {
  * rows count: a widget intent (`display_kind: hidden`) is a real turn for the
  * agent even though no bubble renders. A slice with no user row (mid-turn
  * interims only) still collects those assistants. A user row `continuesTurn` accepts (a voice
- * aside the gateway ran as its own follow-up turn) is not a boundary: the answer before it was
- * never heard either.
+ * aside the gateway ran as its own follow-up turn) is not a boundary, but it supersedes the
+ * unheard answer before it: that turn is told the answer was never heard and answers again, in
+ * full and changed by what the user said ("swap Paris for Rome" gets the Rome answer, "how far
+ * along are you?" the finished one). So the follow-up's reply alone is spoken; until it has
+ * text nothing is, and when it ends with none (`turnRunning` false) the earlier answer is.
  */
 export function collectUnspokenTurnSpeech(
   messages: ChatMessage[],
   lastSpokenId: string | null,
-  continuesTurn: (message: ChatMessage) => boolean = () => false
+  continuesTurn: (message: ChatMessage) => boolean = () => false,
+  { turnRunning = false }: { turnRunning?: boolean } = {}
 ): UnspokenTurnSpeech | null {
   let spokenIndex = lastSpokenId ? messages.findLastIndex(m => m.id === lastSpokenId) : -1
 
@@ -436,32 +442,34 @@ export function collectUnspokenTurnSpeech(
     }
   }
 
-  let id: string | null = null
-  let pending = false
-  const parts: string[] = []
+  let speech = emptySpeech()
+  let superseded: null | ReturnType<typeof emptySpeech> = null
 
   for (const message of messages.slice(spokenIndex + 1)) {
+    if (message.role === 'user' && continuesTurn(message)) {
+      superseded = speech.id ? speech : superseded
+      speech = emptySpeech()
+
+      continue
+    }
+
     if (message.role !== 'assistant' || message.hidden) {
       continue
     }
 
-    pending = Boolean(message.pending)
+    speech.pending = Boolean(message.pending)
     // An interrupted turn's "Operation interrupted: …" line is runtime state: never spoken.
     const text = stripRuntimeStatusLines(chatMessageText(message)).trim()
 
-    if (!text) {
-      continue
+    if (text) {
+      speech.id ??= message.id
+      speech.parts.push(text)
     }
-
-    id ??= message.id
-    parts.push(text)
   }
 
-  if (!id) {
-    return null
-  }
+  const heard = !speech.id && superseded && !turnRunning ? superseded : speech
 
-  return { id, pending, text: parts.join('\n\n') }
+  return heard.id ? { id: heard.id, pending: heard.pending, text: heard.parts.join('\n\n') } : null
 }
 
 export const normalizeWs = (value: string) => value.replace(/\s+/g, ' ').trim()

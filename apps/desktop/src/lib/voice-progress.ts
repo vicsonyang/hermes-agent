@@ -78,7 +78,9 @@ export function voiceAsideNote(transcript: string): string {
   return (
     `${VOICE_ASIDE_OPENING}${transcript.replace(/\s+/g, ' ').trim()}". ` +
     'It will be heard, not read: answer it in one short spoken sentence at the start of your next ' +
-    'reply text (a status question gets your progress so far), then continue the task. Do not restart it.]'
+    'reply text (a status question gets your progress so far), then continue the task. Do not restart it. ' +
+    'If you had already given your final answer, they have not heard it yet: after that sentence, give ' +
+    'the answer again in full, as changed by what they just said.]'
   )
 }
 
